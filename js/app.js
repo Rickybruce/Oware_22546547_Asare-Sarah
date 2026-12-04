@@ -18,7 +18,7 @@
   'use strict';
 
   var E = window.OwareEngine, AI = window.OwareAI, CH = window.OwareCharacters,
-      Store = window.OwareStore, Sfx = window.OwareSound;
+      Store = window.OwareStore, Sfx = window.OwareSound, ON = window.OwareOnline;
 
   /* ===================== 1. SETTINGS & HELPERS ===================== */
   function $(sel, root) { return (root || document).querySelector(sel); }
@@ -34,11 +34,11 @@
   var ABORT = { aborted: true };   // thrown to stop an animation when the game is restarted
 
   var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  var Settings = Store.loadSettings({ sound: true, speed: 'normal', numbers: true, theme: 'classic', skip: reduced, rules: E.DEFAULT_RULES });
+  var Settings = Store.loadSettings({ sound: true, speed: 'normal', numbers: true, theme: 'kente', skip: reduced, rules: E.DEFAULT_RULES });
   if (E.RULES.indexOf(Settings.rules) === -1) Settings.rules = E.DEFAULT_RULES;
   var RULE_NAMES = { relay: 'Traditional relay', abapa: 'Abapa' };
   var SPEED = { slow: 1.7, normal: 1, fast: 0.5 };
-  var THEMES = ['classic', 'ebony'];
+  var THEMES = ['kente', 'classic', 'ebony'];
 
   /* ---- positions on the 1100 x 760 stage ---- */
   var STAGE_W = 1100, STAGE_H = 760, BOARD = { x: 100, y: 222 }, CENTER_X = 550;
@@ -93,8 +93,8 @@
   var els = { stage: null, pit: [], box: [], num: [], tray: [], trayBox: [], trayNum: [], avatar: [], plate: [], fly: null, arms: null };
   var G = {
     mode: 'pvp', level: 'normal', rules: E.DEFAULT_RULES, config: null, note: '', mismatches: 0,
-    players: [{ ch: 'kwame', name: 'Kwame' }, { ch: 'efua', name: 'Efua' }],
-    state: null, undo: [], busy: false, thinking: false, over: false, token: 0,
+    players: [{ ch: 'kwabena', name: 'Kwabena' }, { ch: 'esi', name: 'Esi Adowa' }],
+    me: 0, conn: null, state: null, undo: [], busy: false, thinking: false, over: false, token: 0,
     display: [], tray: [0, 0], mood: ['idle', 'idle'], moodTimer: [0, 0], hintPit: null, hintTimer: 0
   };
 
@@ -282,6 +282,7 @@
     if (!G.state || G.over) return false;
     if (G.mode === 'cpu') return G.state.turn === 0 && !G.thinking;
     if (G.mode === 'tutorial') return G.state.turn === 0;
+    if (G.mode === 'online') return G.state.turn === G.me && !G.thinking;
     return true;
   }
 
@@ -305,10 +306,11 @@
     doMove(i);
   }
 
-  async function doMove(pit) {
+  async function doMove(pit, remote) {
     if (G.busy || G.over) return;
     var res = E.applyMove(G.state, pit);
     if (!res) return;
+    if (G.mode === 'online' && !remote && G.conn) G.conn.send({ t: 'move', pit: pit });   // tell the friend
     var tok = G.token;
     G.busy = true; clearHint();
     G.undo.push(G.state);
@@ -330,11 +332,9 @@
     } catch (e) { if (e !== ABORT) { console.error(e); G.busy = false; } }
   }
 
-  /** what the board looked like after sowing, before any capture or end-of-game sweep */
-  function boardBeforeCapture(res) {
-    var pits = (res.sweep ? res.sweep.pits : res.state.pits).slice();
-    res.captures.forEach(function (c) { pits[c.pit] += c.count; });
-    return pits;
+  /** what the board shows when the move is finished (captured pits are already empty), before any end-of-game sweep */
+  function finalBoard(res) {
+    return (res.sweep ? res.sweep.pits : res.state.pits).slice();
   }
 
   /** Development check: after the animation, the board on screen must match the engine. */
@@ -355,9 +355,11 @@
     var seeds = function (n) { return n + (n === 1 ? ' seed' : ' seeds'); };
     if (res.rules === 'relay') {
       var pre = res.capped ? 'The relay ran ' + res.segments.length + ' rounds, so it stops here. ' : '';
-      if (total > 0) return pre + name + ' captures ' + seeds(total) + ' from the opposite pit!';
-      if (E.ownerOf(res.last) !== p) return pre + 'The relay ended on ' + pname(1 - p) + '\'s side: no capture.';
-      return pre + 'The relay ended on ' + name + '\'s side, but the opposite pit is empty.';
+      if (total > 0) {
+        var np = res.captures.length;
+        return pre + name + ' collects ' + seeds(total) + (np > 1 ? ' from ' + np + ' pits that reached four!' : ' from a pit that reached four!');
+      }
+      return pre + 'The relay stopped in an empty pit. No pit reached four seeds.';
     }
     if (total > 0) return name + ' captures ' + seeds(total) + '!';
     if (res.grandSlam) return 'Grand slam! That would take every seed, so nothing is captured.';
@@ -366,11 +368,26 @@
 
   var RELAY_ANIM_ROUNDS = 40;   // longer relays are animated this far, then jump to the end
 
+  /** a pit reached four seeds: it glows, then its seeds fly into the tray of the player who is moving */
+  async function collectPit(p, c, m, tok) {
+    say(pname(p) + ' made four and collects them!');
+    if (G.mood[p] !== 'happy') { setMood(p, 'happy', 2600); setMood(1 - p, 'sad', 2600); }
+    els.pit[c.pit].classList.add('glow'); Sfx.capture();
+    await sleep(480 * m); guard(tok);
+    var n = els.box[c.pit].seeds.length;
+    setPit(c.pit, 0);
+    var fl = [];
+    for (var q = 0; q < n; q++) fl.push(toTray(c.pit, p, 430 * m, q * 60 * m, tok));
+    await Promise.all(fl); guard(tok);
+    els.pit[c.pit].classList.remove('glow');
+  }
+
   /** sow one segment: scoop `seg.from`, then drop a seed in each pit of `seg.path` */
   async function sowSegment(p, seg, m, tok) {
     setPit(seg.from, 0); setHeld(p, seg.seeds); Sfx.pick();
     await sleep(120 * m); guard(tok);
-    var flights = [], held = seg.seeds;
+    var flights = [], held = seg.seeds, fours = {};
+    (seg.collects || []).forEach(function (c) { fours[c.at] = c; });   // which drops make a pit reach four
     for (var s = 0; s < seg.path.length; s++) {
       var idx = seg.path[s];
       await moveHand(p, pitCenter(idx), 175 * m); guard(tok);
@@ -379,6 +396,10 @@
       flights.push(flySeed(handPos(p), { x: c.x + slot.x, y: c.y + slot.y }, 210 * m).then((function (idx) {
         return function (ok) { if (!ok || tok !== G.token) return; setPit(idx, els.box[idx].seeds.length + 1); Sfx.click(); };
       })(idx)));
+      if (fours[s]) {   // this seed made the pit reach four: let it land, then collect before sowing on
+        await Promise.all(flights); guard(tok); flights = [];
+        await collectPit(p, fours[s], m, tok);
+      }
     }
     await Promise.all(flights); guard(tok);   // every seed has landed before the next scoop
   }
@@ -401,8 +422,8 @@
       }
       if (g === RELAY_ANIM_ROUNDS) {
         say('The relay goes on for ' + segs.length + ' rounds…');
-        var pre = boardBeforeCapture(res);
-        for (var i = 0; i < 12; i++) setPit(i, pre[i]);
+        var fin = finalBoard(res);
+        for (var i = 0; i < 12; i++) setPit(i, fin[i]);
         await moveHand(p, pitCenter(res.last), 300 * m); guard(tok);
         Sfx.click(); await sleep(500 * m); guard(tok);
         break;
@@ -412,9 +433,10 @@
     setHeld(p, 0);
     await sleep(140 * m); guard(tok);
 
-    // captures
+    // captures (Abapa captures after the sowing; relay pits were already collected while sowing)
     var note = moveNote(res);
-    if (total > 0) {
+    if (res.rules === 'relay' && total > 0 && G.mood[p] !== 'happy') { setMood(p, 'happy', 2200); setMood(opp, 'sad', 2200); }
+    if (res.rules !== 'relay' && total > 0) {
       say(note);
       setMood(p, 'happy', 2200); setMood(opp, 'sad', 2200);
       for (var k = 0; k < res.captures.length; k++) {
@@ -460,20 +482,19 @@
     if (total > 0) { Sfx.capture(); setMood(p, 'happy', 1800); setMood(1 - p, 'sad', 1800); }
     if (note) say(note);
     G.note = note;
-    var pre = boardBeforeCapture(res);   // the board as the animation would have left it
-    res.captures.forEach(function (c) { pre[c.pit] = 0; });
-    for (var i = 0; i < 12; i++) setPit(i, pre[i]);
+    var fin = finalBoard(res);   // the board as the animation would have left it
+    for (var i = 0; i < 12; i++) setPit(i, fin[i]);
     await sleep(160); guard(tok);
   }
 
   /* ---- end of game ---- */
   var END_TEXT = {
-    score: function (w) { return pname(w) + ' has captured 25 seeds or more!'; },
+    score: function (w) { return pname(w) + ' has ' + (G.rules === 'relay' ? 'collected' : 'captured') + ' 25 seeds or more!'; },
     blocked: function () {
       if (G.rules === 'relay') { var t = G.state.turn; return pname(t) + ' has no seeds to play, so ' + pname(1 - t) + ' keeps the seeds on their side.'; }
       return 'No move is possible, so each player keeps the seeds on their own side.';
     },
-    quiet: function () { return 'No captures for ' + E.QUIET_LIMIT + ' moves, so each player keeps the seeds on their own side.'; },
+    quiet: function () { return (G.rules === 'relay' ? 'Nothing collected for ' : 'No captures for ') + E.QUIET_LIMIT + ' moves, so each player keeps the seeds on their own side.'; },
     repetition: function () { return 'The position keeps repeating, so each player keeps the seeds on their own side.'; }
   };
 
@@ -524,6 +545,7 @@
     var tt = $('#turnText');
     if (st.over) tt.textContent = st.winner === null ? 'It is a draw!' : pname(st.winner) + ' wins!';
     else if (G.mode === 'tutorial') tt.textContent = 'Lesson';
+    else if (G.mode === 'online') tt.textContent = st.turn === G.me ? 'Your turn' : 'Waiting for ' + pname(st.turn) + '…';
     else if (G.thinking) tt.textContent = pname(1) + ' is thinking…';
     else tt.textContent = pname(st.turn) + '\'s turn';
 
@@ -541,11 +563,13 @@
   function showTurnPrompt() {
     if (!G.state || G.over || G.mode === 'tutorial') return;
     var note = G.note; G.note = '';
+    if (G.mode === 'online' && G.state.turn !== G.me) { say((note ? note + ' ' : '') + 'Waiting for ' + pname(G.state.turn) + ' to play…'); return; }
     say((note ? note + ' ' : '') + 'Choose a pit on the ' + (G.state.turn === 0 ? 'bottom' : 'top') + ' row.');
   }
 
   /* ---- computer opponent ---- */
   async function maybeCpu() {
+    if (G.mode === 'online') { showTurnPrompt(); pumpRemote(); return; }
     if (G.mode !== 'cpu' || G.over || G.busy || G.state.turn !== 1) { showTurnPrompt(); return; }
     var tok = G.token;
     G.thinking = true; updateHud(); setMood(1, 'think');
@@ -574,14 +598,15 @@
     if (!humanTurn() || G.busy || G.over) return;
     var h = AI.hint(G.state); if (!h) return;
     markHint(h.move, 6000); Sfx.hint();
-    var extra = h.captured > 0 ? ' It captures ' + h.captured + ' seeds!' : ' It looks strongest a few moves ahead.';
+    var verb = G.rules === 'relay' ? 'collects' : 'captures';
+    var extra = h.captured > 0 ? ' It ' + verb + ' ' + h.captured + ' seeds!' : ' It looks strongest a few moves ahead.';
     say('Hint: try the glowing pit with ' + h.seeds + (h.seeds === 1 ? ' seed.' : ' seeds.') + extra);
   }
 
   /* ---- undo ---- */
   function undoTarget() {
     // returns the index in G.undo to go back to, or null
-    if (!G.undo.length) return null;
+    if (!G.undo.length || G.mode === 'online') return null;   // no undo in online matches
     if (G.mode !== 'cpu') return G.undo.length - 1;
     // vs computer: go back to the position before YOUR last move
     for (var i = G.undo.length - 1; i >= 0; i--) if (G.undo[i].turn === 0) return i;
@@ -629,13 +654,15 @@
       'On a long lap you drop seeds into the pit you lifted from too.</li>' +
       '<li><b>Keep going:</b> if your last seed lands in a pit that already had seeds, lift <b>all</b> of that pit and keep sowing from the next pit.</li>' +
       '<li>When your last seed falls into an <b>empty</b> pit, the relay stops and the turn passes.</li></ol>' +
-      '<h3>Capturing</h3>' +
-      '<p>If the relay stops in a pit on <b>your own side</b>, you capture <b>every seed in the pit directly opposite</b>. ' +
-      'If it stops on your opponent\'s side, or the opposite pit is empty, you capture nothing.</p>' +
+      '<h3>Collecting seeds</h3>' +
+      '<p>While you sow, every pit that reaches <b>exactly four seeds</b> is yours: you collect all four into your tray. ' +
+      'It does not matter whose side the pit is on. Your own side or your opponent\'s, you collect it because you are the one moving. ' +
+      'It counts even in the middle of a round, and then you keep sowing. If your <b>last seed</b> makes a pit four, you collect it and the move ends. ' +
+      'A pit that already holds four is left alone until a seed makes it reach four.</p>' +
       '<h3>End of the game</h3><ul>' +
-      '<li>The first player to capture <b>25 or more</b> seeds wins at once.</li>' +
+      '<li>The first player to collect <b>25 or more</b> seeds wins at once.</li>' +
       '<li>If the player to move has <b>no seeds</b>, the game ends and the other player keeps the seeds on their side.</li>' +
-      '<li>After ' + E.QUIET_LIMIT + ' moves with no capture, or if a position repeats 3 times, each player keeps the seeds on their own side.</li>' +
+      '<li>After ' + E.QUIET_LIMIT + ' moves with nothing collected, or if a position repeats 3 times, each player keeps the seeds on their own side.</li>' +
       '<li>Most seeds wins. Equal totals is a draw.</li></ul>' +
       '<p style="opacity:.75">There is no feeding rule and no grand-slam rule. A relay that never finds an empty pit stops after ' + E.RELAY_MAX_SEGMENTS + ' rounds.</p>',
     abapa:
@@ -706,8 +733,12 @@
         '<div class="score">' + st.scores[0] + ' – ' + st.scores[1] + '</div>' +
         '<p class="quote">“' + esc(ch.win) + '”</p>';
     }
-    html += '<div class="row"><button class="btn primary" data-act="again">Play again</button>' +
-      '<button class="btn" data-act="change">Change players</button><button class="btn" data-act="view">View board</button></div></div>';
+    if (G.mode === 'online') {
+      html += '<div class="row"><button class="btn primary" data-act="change">Back to menu</button><button class="btn" data-act="view">View board</button></div></div>';
+    } else {
+      html += '<div class="row"><button class="btn primary" data-act="again">Play again</button>' +
+        '<button class="btn" data-act="change">Change players</button><button class="btn" data-act="view">View board</button></div></div>';
+    }
     var box = openModal(html, true);
     box.addEventListener('click', function (e) {
       var a = e.target.getAttribute && e.target.getAttribute('data-act');
@@ -718,7 +749,7 @@
   }
 
   /* ===================== 8. SETUP SCREEN ===================== */
-  var Setup = { mode: 'pvp', ch: ['kwame', 'efua'], names: ['Nana Kwame', 'Auntie Efua'], touched: [false, false] };
+  var Setup = { mode: 'pvp', ch: ['kwabena', 'esi'], names: ['Kwabena', 'Esi Adowa'], touched: [false, false] };
 
   function renderSetup() {
     [0, 1].forEach(function (p) {
@@ -762,16 +793,20 @@
   }
 
   function toMenu() {
+    leaveOnline();
     G.token++; G.busy = false; G.thinking = false; clearFly(); clearHint();
     $('#tutPanel').classList.add('hidden'); Tutorial.expect = null; Tutorial.active = false;
     closeModal(); showScreen('setup'); renderSetup();
   }
 
   function startGame(cfg) {
+    if (cfg.conn !== G.conn) leaveOnline();
     G.token++;
+    G.me = cfg.me || 0; G.conn = cfg.conn || null; remoteQueue = [];
+    if (G.conn) { G.conn.ondata = onRemoteData; G.conn.onclose = onRemoteClose; G.conn.onerror = onRemoteClose; }
     G.config = cfg; G.mode = cfg.mode; G.level = cfg.level || 'normal'; G.players = cfg.players;
     G.rules = cfg.rules || E.DEFAULT_RULES; G.note = '';
-    $('#rulesTag').textContent = 'Rules: ' + RULE_NAMES[G.rules];
+    $('#rulesTag').textContent = 'Rules: ' + RULE_NAMES[G.rules] + (G.mode === 'online' ? ' · Online match' : '');
     G.state = E.newGame(G.rules); G.undo = []; G.busy = false; G.thinking = false; G.over = false;
     toTray.pending = [0, 0];
     clearFly(); clearHint(); closeModal();
@@ -785,23 +820,31 @@
   /* Each lesson position below was checked with engine.js (see tests/tests.js). */
   var TUTORIALS = {
     relay: [
-      { title: 'Welcome to Oware', text: 'Oware is a game of sowing seeds. You are South, so the bottom row is yours; your opponent owns the top row. Each pit starts with 4 seeds. This lesson teaches the traditional relay: you keep sowing until your last seed falls into an empty pit. The first player to capture 25 seeds wins.' },
+      { title: 'Welcome to Oware', text: 'Oware is a game of sowing seeds. You are South, so the bottom row is yours; your opponent owns the top row. Each pit starts with 4 seeds. This lesson teaches the traditional relay: you keep sowing until your last seed falls into an empty pit, and any pit that reaches four seeds is collected by the player moving. The first player to collect 25 seeds wins.' },
       { title: 'Lift and sow',
         text: 'Pick one of your pits, lift ALL its seeds and drop them one by one into the pits that follow, going counter-clockwise: left to right along your row, then right to left along the opponent\'s row. Tap the glowing pit to try.',
-        setup: { pits: [3, 3, 0, 3, 3, 0, 0, 0, 3, 3, 3, 3] }, expect: 4,
+        setup: { pits: [1, 3, 1, 3, 1, 3, 5, 1, 0, 4, 3, 2] }, expect: 5,
         after: 'Your last seed fell into an empty pit, so the move ended and the turn passes to your opponent.' },
       { title: 'Keep sowing: the relay',
         text: 'If your LAST seed lands in a pit that already has seeds, lift all of them and keep sowing from the next pit. The glowing pit has 3 seeds; its last seed lands in a pit that holds 2. Tap it and watch the hand keep going.',
-        setup: { pits: [3, 0, 3, 0, 3, 2, 2, 2, 0, 2, 2, 2] }, expect: 2,
-        after: 'The last seed made 3, so you lifted all 3 and sowed again. That round ended in an empty pit, so the relay stopped. It stopped on your opponent\'s side, so nothing is captured.' },
-      { title: 'Capturing the opposite pit',
-        text: 'When the relay stops in an empty pit on YOUR side, you capture every seed in the pit directly opposite. The glowing pit relays once and stops on your side, across from a pit with 5 seeds. Tap it!',
-        setup: { pits: [2, 0, 1, 0, 0, 3, 2, 5, 2, 2, 2, 2] }, expect: 0,
-        after: 'The relay stopped on your side, so you took all 5 seeds from the opposite pit. The seed that ended the relay stays where it is.' },
+        setup: { pits: [3, 2, 4, 2, 5, 2, 0, 1, 0, 4, 1, 2] }, expect: 0,
+        after: 'The last seed made 3, so you lifted all 3 and sowed again. That round ended in an empty pit, so the relay stopped.' },
+      { title: 'Four seeds: collect them!',
+        text: 'Whenever a seed you drop makes a pit hold exactly four, you collect all four. The glowing pit has 3 seeds, and the third one lands in a pit that holds 3. Tap it!',
+        setup: { pits: [3, 2, 4, 3, 5, 3, 1, 1, 2, 0, 2, 0] }, expect: 0,
+        after: 'That pit went from 3 to 4, so you collected the four seeds into your tray. The move ends there, because the pit is empty again.' },
+      { title: 'Either side counts',
+        text: 'It does not matter whose side the pit is on. You are the one sowing, so you collect any pit that reaches four, even on your opponent\'s row. Your last seed lands in the top-right pit, which holds 3. Tap the glowing pit!',
+        setup: { pits: [5, 1, 1, 3, 0, 0, 3, 5, 2, 2, 2, 0] }, expect: 3,
+        after: 'Your opponent\'s pit went from 3 to 4, so those four seeds are yours. When your opponent sows, they collect any pit that reaches four on either side too.' },
+      { title: 'Even in the middle of a round',
+        text: 'A pit that reaches four is collected at once, even if you still have seeds in your hand. Then you keep sowing. Watch the second pit you drop into. Tap the glowing pit!',
+        setup: { pits: [0, 3, 3, 4, 3, 1, 1, 0, 3, 1, 4, 3] }, expect: 2,
+        after: 'The second seed made a pit reach four, so you collected it, and then the hand kept sowing. The pit that already held four was left alone: only a seed that makes a pit reach four collects it.' },
       { title: 'A few more rules',
-        text: 'No capture if the relay stops on your opponent\'s side or the opposite pit is empty. On a long lap, seeds go into the pit you lifted from too. There is no feeding rule. If the player to move has no seeds, the game ends and the other player keeps the seeds on their side. After 150 moves with no capture, or a position repeating 3 times, each player keeps their own side. Most seeds wins.' },
+        text: 'The relay stops when your last seed falls into an empty pit. On a long lap, seeds go into the pit you lifted from too. There is no feeding rule. If the player to move has no seeds, the game ends and the other player keeps the seeds on their side. After 150 moves with nothing collected, or a position repeating 3 times, each player keeps their own side. Most seeds wins.' },
       { title: 'You are ready!',
-        text: 'In a real game, press Hint any time to see a strong move, and Undo to take a move back. Have fun, and may your last seed always find an empty pit on your side.', last: true }
+        text: 'In a real game, press Hint any time to see a strong move, and Undo to take a move back. Have fun, and may every pit you sow into reach four.', last: true }
     ],
     abapa: [
       { title: 'Welcome to Oware', text: 'Oware (called Abapa in Ghana) is a game of sowing seeds. You are South, so the bottom row is yours; your opponent owns the top row. Each pit starts with 4 seeds, and the first player to capture 25 seeds wins.' },
@@ -884,7 +927,7 @@
     b = $('#btnSkip'); b.textContent = 'Animations: ' + (Settings.skip ? 'Off' : 'On'); b.setAttribute('aria-pressed', !Settings.skip);
     Array.prototype.forEach.call($('#rulesSeg').children, function (x) { x.setAttribute('aria-pressed', x.dataset.rules === Settings.rules ? 'true' : 'false'); });
     $('#rulesNote').textContent = Settings.rules === 'relay'
-      ? 'Keep sowing until your last seed falls into an empty pit. Stop on your side to capture the opposite pit.'
+      ? 'Keep sowing until your last seed falls into an empty pit. Any pit that reaches four seeds is collected by the player moving.'
       : 'One round of sowing. Capture pits on the other side that you make into 2 or 3.';
     Store.saveSettings(Settings);
   }
@@ -893,6 +936,8 @@
     $('#btnHow').addEventListener('click', showHow);
     $('#btnStats').addEventListener('click', showStats);
     $('#btnTutorial').addEventListener('click', function () { Sfx.unlock(); startTutorial(); });
+    $('#btnFriends').addEventListener('click', openFriends);
+    $('#btnOnline').addEventListener('click', openFriends);
     $('#btnSound').addEventListener('click', function () { Settings.sound = !Settings.sound; applySettings(); Sfx.unlock(); });
     $('#btnTheme').addEventListener('click', function () { Settings.theme = THEMES[(THEMES.indexOf(Settings.theme) + 1) % THEMES.length]; applySettings(); });
     $('#btnNumbers').addEventListener('click', function () { Settings.numbers = !Settings.numbers; applySettings(); });
@@ -920,6 +965,192 @@
     if (window.ResizeObserver) new ResizeObserver(fit).observe($('#gameTop'));
   }
 
+  /* ===================== ONLINE: FRIENDS & MATCHES ===================== */
+  var remoteQueue = [];        // moves from the friend that arrived while our own animation was still playing
+  var friendState = {};        // code -> 'checking' | 'online' | 'busy' | 'offline'
+  var friendsBox = null, friendsTimer = 0, challenging = false;
+
+  function myIdentity() {
+    var ch = Setup.ch[0];
+    return { ch: ch, name: ((Setup.names[0] || '').trim() || CH.byId(ch).name).slice(0, 16) };
+  }
+  function validCh(id) { return CH.list.some(function (c) { return c.id === id; }); }
+  /** busy = a game is on screen and not finished (so we do not accept invites mid-game) */
+  function amBusy() { return !$('#game').classList.contains('hidden') && !G.over; }
+
+  function pumpRemote() {
+    if (G.mode !== 'online' || G.busy || G.over || !remoteQueue.length) return;
+    if (G.state.turn === G.me) return;                       // not their turn: ignore stray moves
+    doMove(remoteQueue.shift(), true);
+  }
+  function onRemoteData(m) {
+    if (!m || typeof m !== 'object') return;
+    if (m.t === 'move' && typeof m.pit === 'number' && m.pit >= 0 && m.pit < 12) { remoteQueue.push(m.pit | 0); pumpRemote(); }
+    else if (m.t === 'leave') onRemoteClose();
+  }
+  function onRemoteClose() {
+    if (G.mode !== 'online' || !G.conn) return;
+    var gone = G.players[1 - G.me].name, wasOver = G.over;
+    G.conn = null; remoteQueue = [];
+    if (wasOver) return;                                     // the match had finished: nothing to report
+    G.token++; G.busy = false; G.thinking = false; G.over = true; clearFly(); clearHint();
+    syncBoard(G.state); updateHud();
+    say(gone + ' left the match.');
+    var box = openModal('<h2>' + esc(gone) + ' left the match</h2><p>The connection to your friend was closed.</p>' +
+      '<div class="row"><button class="btn primary" data-act="menu">Back to menu</button><button class="btn" data-act="view">View board</button></div>', true);
+    box.addEventListener('click', function (e) {
+      var a = e.target.getAttribute && e.target.getAttribute('data-act');
+      if (a === 'menu') toMenu(); if (a === 'view') closeModal();
+    });
+  }
+  function leaveOnline() {
+    if (!G.conn) return;
+    var c = G.conn; G.conn = null; remoteQueue = [];
+    c.ondata = null; c.onclose = null; c.onerror = null;
+    try { c.send({ t: 'leave' }); } catch (e) { /* already gone */ }
+    setTimeout(function () { c.close(); }, 300);
+  }
+
+  function startOnline(cfg, conn, me) {
+    closeModal();
+    startGame({ mode: 'online', level: 'normal', rules: cfg.rules, players: cfg.players, me: me, conn: conn });
+  }
+
+  /** we are the host: invite a friend, wait for the answer, then send both sides the start message */
+  async function challengeFriend(code) {
+    if (challenging) return;
+    var me = myIdentity(), rules = Settings.rules, f = ON.friends().filter(function (x) { return x.code === code; })[0];
+    challenging = true;
+    var box = openModal('<h2>Challenge sent</h2><p>Waiting for <b>' + esc(f ? f.name : code) + '</b> to accept a game of <b>' + RULE_NAMES[rules] + '</b>…</p>' +
+      '<div class="row"><button class="btn" data-act="cancel">Cancel</button></div>', true);
+    box.addEventListener('click', function (e) { if (e.target.getAttribute && e.target.getAttribute('data-act') === 'cancel') ON.cancelChallenge(); });
+    var r = await ON.challenge(code, { name: me.name, ch: me.ch, rules: rules });
+    challenging = false;
+    if (!r.accepted) {
+      var why = { busy: 'is already in a match.', declined: 'said not now.', offline: 'is not online any more.', timeout: 'did not answer in time.', closed: 'closed the invite.' }[r.why] || 'could not be reached.';
+      openModal('<h2>No match</h2><p>' + esc(f ? f.name : 'Your friend') + ' ' + why + '</p><div class="row"><button class="btn primary" data-act="ok">OK</button></div>')
+        .addEventListener('click', function (e) { if (e.target.getAttribute && e.target.getAttribute('data-act') === 'ok') openFriends(); });
+      return;
+    }
+    var gch = validCh(r.guest.ch) && r.guest.ch !== me.ch ? r.guest.ch
+      : CH.list.filter(function (c) { return c.id !== me.ch; })[0].id;
+    var gname = r.guest.name || (f ? f.name : 'Friend');
+    if (validCh(r.guest.ch) && gname === CH.byId(r.guest.ch).name && gch !== r.guest.ch) gname = CH.byId(gch).name;   // default name follows the character
+    if (gname.toLowerCase() === me.name.toLowerCase()) gname = (gname + ' 2').slice(0, 16);
+    var players = [{ ch: me.ch, name: me.name }, { ch: gch, name: gname }];
+    r.conn.send({ t: 'start', rules: rules, players: players });
+    startOnline({ rules: rules, players: players }, r.conn, 0);
+  }
+
+  /** a friend challenged us */
+  ON.onInvite = function (inv) {
+    Sfx.unlock();
+    var box = openModal('<h2>' + esc(inv.name) + ' challenges you!</h2><p>A game of <b>' + RULE_NAMES[inv.rules] + '</b>. You will play as <b>' +
+      esc(myIdentity().name) + '</b>.</p><div class="row"><button class="btn primary" data-act="yes">Accept</button><button class="btn" data-act="no">Not now</button></div>', true);
+    var timer = setTimeout(function () { if (document.body.contains(box)) { inv.decline('timeout'); closeModal(); } }, 30000);
+    ON.onInviteCancelled = function (x) { if (x === inv && document.body.contains(box)) { clearTimeout(timer); closeModal(); } };
+    box.addEventListener('click', function (e) {
+      var a = e.target.getAttribute && e.target.getAttribute('data-act');
+      if (a === 'no') { clearTimeout(timer); inv.decline('declined'); closeModal(); }
+      if (a === 'yes') {
+        clearTimeout(timer);
+        var conn = inv.accept(myIdentity());
+        conn.ondata = function (m) {
+          if (!m || m.t !== 'start' || !m.players || m.players.length !== 2) return;
+          var rules = m.rules === 'abapa' ? 'abapa' : 'relay';
+          var players = m.players.map(function (p, i) {
+            return { ch: validCh(p.ch) ? p.ch : CH.list[i].id, name: String(p.name || '').replace(/[<>&"']/g, '').slice(0, 16) || CH.list[i].name };
+          });
+          if (players[0].ch === players[1].ch) players[1].ch = CH.list.filter(function (c) { return c.id !== players[0].ch; })[0].id;
+          startOnline({ rules: rules, players: players }, conn, 1);
+        };
+        box.innerHTML = '<h2>Starting…</h2><p>Waiting for ' + esc(inv.name) + '’s board to open.</p>';
+      }
+    });
+  };
+  ON.isBusy = amBusy;
+  ON.identity = myIdentity;
+
+  /* ---- the Friends window ---- */
+  var STATE_TEXT = { checking: 'Checking…', online: 'Online', busy: 'In a match', offline: 'Offline' };
+
+  function refreshFriends() {
+    var list = ON.friends();
+    list.forEach(function (f) { friendState[f.code] = 'checking'; });
+    renderFriendList();
+    list.forEach(function (f) {
+      ON.ping(f.code).then(function (r) {
+        friendState[f.code] = r.online ? (r.busy ? 'busy' : 'online') : 'offline';
+        renderFriendList();
+      });
+    });
+  }
+
+  function renderFriendList() {
+    if (!friendsBox || !document.body.contains(friendsBox)) return;
+    var me = myIdentity(), st = ON.status;
+    $('#netStatus', friendsBox).textContent = st === 'ready' ? (ON.note || 'You are online. Friends who have your code can see you.')
+      : st === 'connecting' ? 'Connecting to the online lobby…' : (ON.note || 'You are offline.');
+    $('#netStatus', friendsBox).className = 'net-status ' + st;
+    $('#myCode', friendsBox).textContent = ON.code || '······';
+    $('#netYou', friendsBox).innerHTML = 'You will play as <b>' + esc(me.name) + '</b> · ' + RULE_NAMES[Settings.rules] +
+      ' <small>(change on the start screen)</small>';
+    var box = $('#friendList', friendsBox), inGame = amBusy(), list = ON.friends();
+    box.innerHTML = '';
+    if (!list.length) { el('p', 'net-empty', box).textContent = 'No friends yet. Give a friend your code (or the invite link) and add theirs.'; return; }
+    list.forEach(function (f) {
+      var s = friendState[f.code] || 'offline', row = el('div', 'friend ' + s, box);
+      el('span', 'dot', row);
+      var nm = el('span', 'fname', row); nm.textContent = f.name;
+      var tx = el('small', 'fstate', row); tx.textContent = STATE_TEXT[s];
+      var b = el('button', 'btn small primary', row); b.textContent = 'Challenge'; b.dataset.act = 'challenge'; b.dataset.code = f.code;
+      b.disabled = s !== 'online' || inGame || st !== 'ready';
+      if (inGame) b.title = 'Finish or leave your current match first.';
+      var r = el('button', 'btn small', row); r.textContent = 'Remove'; r.dataset.act = 'remove'; r.dataset.code = f.code;
+    });
+  }
+
+  function copyText(text, done) {
+    function fallback() { window.prompt('Copy this:', text); }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
+  }
+
+  function openFriends() {
+    Sfx.unlock();
+    if (ON.status === 'idle' || ON.status === 'offline') ON.start().then(refreshFriends);
+    friendsBox = openModal('<h2>Play with friends</h2>' +
+      '<p class="net-status" id="netStatus"></p><p id="netYou"></p>' +
+      '<div class="net-code"><span>Your code</span><b id="myCode"></b>' +
+      '<button class="btn small" data-act="copycode">Copy code</button><button class="btn small" data-act="copylink">Copy invite link</button></div>' +
+      '<h3>Add a friend</h3><div class="net-add">' +
+      '<input id="fCode" maxlength="12" placeholder="Friend’s code" aria-label="Friend’s code" autocomplete="off">' +
+      '<input id="fName" maxlength="16" placeholder="Nickname (optional)" aria-label="Nickname" autocomplete="off">' +
+      '<button class="btn primary small" data-act="addf">Add</button></div><p class="net-err" id="netErr" role="alert"></p>' +
+      '<h3>Your friends</h3><div id="friendList"></div>' +
+      '<div class="row"><button class="btn" data-act="refresh">Refresh</button><button class="btn" data-act="close">Close</button></div>');
+    friendsBox.addEventListener('click', function (e) {
+      var t = e.target; if (!t.dataset) return; var a = t.dataset.act;
+      if (a === 'close') closeModal();
+      else if (a === 'refresh') { if (ON.status !== 'ready') ON.start().then(refreshFriends); else refreshFriends(); }
+      else if (a === 'copycode') copyText(ON.code, function () { t.textContent = 'Copied!'; setTimeout(function () { t.textContent = 'Copy code'; }, 1400); });
+      else if (a === 'copylink') copyText(ON.inviteLink(myIdentity().name), function () { t.textContent = 'Copied!'; setTimeout(function () { t.textContent = 'Copy invite link'; }, 1400); });
+      else if (a === 'addf') {
+        var r = ON.addFriend($('#fCode', friendsBox).value, $('#fName', friendsBox).value);
+        $('#netErr', friendsBox).textContent = r.ok ? '' : r.why;
+        if (r.ok) { $('#fCode', friendsBox).value = ''; $('#fName', friendsBox).value = ''; refreshFriends(); }
+      }
+      else if (a === 'remove') { ON.removeFriend(t.dataset.code); }
+      else if (a === 'challenge') { challengeFriend(t.dataset.code); }
+    });
+    ON.onChange = renderFriendList;
+    clearInterval(friendsTimer);
+    friendsTimer = setInterval(function () {
+      if (!friendsBox || !document.body.contains(friendsBox)) { clearInterval(friendsTimer); return; }
+      if (!challenging && ON.status === 'ready') refreshFriends();
+    }, 12000);
+    renderFriendList(); if (ON.status === 'ready') refreshFriends();
+  }
+
   /* ===================== START UP ===================== */
   function init() {
     buildStage();
@@ -927,8 +1158,16 @@
     applySettings();
     renderSetup();
     showScreen('setup');
+    // online: register our code, and handle an invite link like  ?add=K7M2QX&name=Ama
+    var qs = new URLSearchParams(location.search), add = qs.get('add');
+    ON.start().then(function () { if (add) refreshFriends(); });
+    if (add) {
+      var added = ON.addFriend(add, qs.get('name') || '');
+      try { history.replaceState(null, '', location.pathname + (ON.mode === 'local' ? '?net=local' : '')); } catch (e) { /* ignore */ }
+      if (added.ok) openFriends();
+    }
     // handy for experiments in the browser console
-    window.__oware = { G: G, doMove: doMove, startGame: startGame, Settings: Settings };
+    window.__oware = { G: G, doMove: doMove, startGame: startGame, Settings: Settings, Online: ON };
   }
   init();
 })();

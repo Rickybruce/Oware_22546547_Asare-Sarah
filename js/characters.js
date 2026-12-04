@@ -14,22 +14,22 @@
   'use strict';
 
   var CHARACTERS = [
-    { id: 'kwame', name: 'Nana Kwame', role: 'Village Chief', style: 'chief',
+    { id: 'kwabena', name: 'Kwabena', role: 'Village Chief', style: 'chief',
       skin: '#6b4430', shade: '#4d3022', hair: '#d8d8d8', brow: '#8a8a8a', sleeve: '#f3ead2', accent: '#e0b030',
       win: 'A chief counts the seeds, not the days. Well played!' },
-    { id: 'efua', name: 'Auntie Efua', role: 'Market Queen', style: 'queen',
+    { id: 'esi', name: 'Esi Adowa', role: 'Market Queen', style: 'queen',
       skin: '#8a5636', shade: '#68402a', hair: '#1a1210', brow: '#2a1b14', sleeve: '#f28c28', accent: '#c2185b',
       win: 'Business is business, and today the market is mine!' },
-    { id: 'kofi', name: 'Kofi', role: 'Young Griot', style: 'griot',
+    { id: 'tersiaki', name: 'Tersiaki', role: 'Young Griot', style: 'griot',
       skin: '#7a4a2e', shade: '#5a3622', hair: '#15100d', brow: '#15100d', sleeve: '#27408b', accent: '#d9481f',
       win: 'Let the drums tell it: that was my game!' },
     { id: 'ama', name: 'Ama', role: 'Student', style: 'student',
       skin: '#a0673f', shade: '#7c4d2e', hair: '#1a1210', brow: '#241812', sleeve: '#1f7a4d', accent: '#2a4d8f',
       win: 'Practice pays off. Let\'s go again!' },
-    { id: 'yaw', name: 'Yaw', role: 'Fisherman', style: 'fisher',
+    { id: 'kojo', name: 'Kojo', role: 'Fisherman', style: 'fisher',
       skin: '#46301f', shade: '#33221a', hair: '#0f0a07', brow: '#0f0a07', sleeve: '#f1f1ec', accent: '#1d3557',
       win: 'Patience wins the catch. Got you!' },
-    { id: 'adwoa', name: 'Maame Adwoa', role: 'Storyteller', style: 'grandma',
+    { id: 'akosua', name: 'Akosua', role: 'Storyteller', style: 'grandma',
       skin: '#6d4630', shade: '#4f3322', hair: '#ebebeb', brow: '#8d8d8d', sleeve: '#5b2a86', accent: '#c9a227',
       win: 'Sit down, child. Let me tell you how I won.' }
   ];

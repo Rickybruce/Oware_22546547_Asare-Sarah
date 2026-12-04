@@ -3,7 +3,8 @@
 
    Two rule sets live here:
      'relay'  Traditional relay sowing (the DEFAULT): keep lifting and sowing
-              until your last seed falls into an empty pit.
+              until your last seed falls into an empty pit. Any pit that
+              reaches exactly FOUR seeds is collected by the player moving.
      'abapa'  Abapa: one round of sowing, capture 2s and 3s on the other side.
 
    Nothing in this file draws anything. It only knows the board, the seeds
@@ -131,7 +132,7 @@
     s.scores[player] += total;
 
     res.path = sw.path; res.last = sw.last; res.captures = caps;
-    res.segments = [{ from: pit, seeds: res.seeds, path: sw.path, last: sw.last }];
+    res.segments = [{ from: pit, seeds: res.seeds, path: sw.path, last: sw.last, collects: [] }];
     res.capture = caps.length ? { pit: caps[0].pit, count: total } : null;
     return total;
   }
@@ -143,10 +144,14 @@
      Every decision of the relay game is in one of these small functions
      or numbers. Change one, run `node tests/tests.js`, and play.
 
-       RELAY_MAX_SEGMENTS   safety cap: how many sowing rounds one move may have
+       RELAY_COLLECT_AT     how many seeds a pit must reach to be collected (4)
+       RELAY_COLLECT_ON     'every-drop'  any seed that makes a pit reach four
+                                          collects it, even in the middle of a round
+                            'last-seed'   only the last seed of a round can collect
+       relayCollects        the collection rule itself (uses the two above)
        relayShouldContinue  does the relay go on after the last seed lands?
-       findRelayCapture     what is captured when the relay stops?
        relayLegalMoves      which pits may the player choose?
+       RELAY_MAX_SEGMENTS   safety cap: how many sowing rounds one move may have
        checkGameEnd         (shared with Abapa) when is the game over?
      ------------------------------------------------------------------
      ========================================================================== */
@@ -154,28 +159,39 @@
   /** Safety cap. After this many sowing segments the move simply stops where it is. */
   var RELAY_MAX_SEGMENTS = 300;
 
-  /**
-   * RULE: after the last seed of a segment lands, keep going?
-   * `seedsNow` = how many seeds that pit holds AFTER the drop.
-   *   2 or more -> the pit already had seeds: lift them all and keep sowing.
-   *   exactly 1 -> the pit was empty: the relay stops.
-   */
-  function relayShouldContinue(seedsNow) {
-    return seedsNow > 1;
+  /** A pit that reaches exactly this many seeds is collected by the player who is moving. */
+  var RELAY_COLLECT_AT = 4;
+
+  /** 'every-drop' or 'last-seed': WHEN a pit reaching four is collected (see above). */
+  var RELAY_COLLECT_ON = 'every-drop';
+
+  /** Switch WHEN a pit reaching four is collected ('every-drop' or 'last-seed'). The tests use this. */
+  function setRelayCollectOn(mode) {
+    if (mode !== 'every-drop' && mode !== 'last-seed') throw new Error('unknown collect mode: ' + mode);
+    RELAY_COLLECT_ON = mode;
   }
 
   /**
-   * RULE: the relay has stopped in `stopPit`. What does `player` capture?
-   * If the stop pit is on the mover's OWN side and the pit directly opposite
-   * has seeds, the mover takes every seed in the opposite pit.
-   * (The single seed that ended the relay stays where it is.)
-   * Returns { pit, count } or null for "no capture".
+   * RULE: a seed has just been dropped and the pit now holds `seedsNow`.
+   * Is that pit collected by the player who is moving?
+   * It does not matter whose side the pit is on: either player collects any
+   * pit that reaches four while they are sowing. `isLastSeed` is true for the
+   * last seed of a sowing round.
    */
-  function findRelayCapture(pits, stopPit, player) {
-    if (ownerOf(stopPit) !== player) return null;     // stopped on the opponent's side
-    var opp = oppositeOf(stopPit);
-    if (pits[opp] === 0) return null;                 // nothing to take
-    return { pit: opp, count: pits[opp] };
+  function relayCollects(seedsNow, isLastSeed) {
+    if (seedsNow !== RELAY_COLLECT_AT) return false;
+    return RELAY_COLLECT_ON === 'every-drop' || isLastSeed;
+  }
+
+  /**
+   * RULE: after the last seed of a round lands (and any collection is done),
+   * keep going? `seedsNow` = how many seeds that pit holds now.
+   *   2 or more -> the pit already had seeds: lift them all and keep sowing.
+   *   exactly 1 -> the pit was empty: the relay stops.
+   *   0         -> the pit was just collected (it reached four): the relay stops.
+   */
+  function relayShouldContinue(seedsNow) {
+    return seedsNow > 1;
   }
 
   /** RULE: in relay, any pit on your side with seeds may be played (no feeding rule). */
@@ -186,21 +202,30 @@
   }
 
   /**
-   * One sowing segment: lift every seed from `from` and drop them one at a
+   * One sowing round: lift every seed from `from` and drop them one at a
    * time into the following pits. The lifted pit counts as empty and is NOT
-   * skipped on a long lap. Changes `pits` in place.
-   * Returns { from, seeds, path, last } (`path` is null when record is false,
-   * which the computer player uses to search faster).
+   * skipped on a long lap. A pit that reaches four is collected on the spot
+   * (it is emptied, and `collects` remembers which drop did it).
+   * Changes `pits` in place.
+   * Returns { from, seeds, path, last, collects } where
+   *   path     the pits that received a seed (null when record is false,
+   *            which the computer player uses to search faster)
+   *   collects [{ at, pit, count }]: `at` is the position in `path` of the
+   *            drop that made the pit reach four
    */
   function relaySowSegment(pits, from, record) {
-    var n = pits[from], i = from, path = record ? [] : null;
+    var n = pits[from], i = from, path = record ? [] : null, collects = [];
     pits[from] = 0;
     for (var k = 0; k < n; k++) {
       i = (i + 1) % PITS;
       pits[i] += 1;
       if (record) path.push(i);
+      if (relayCollects(pits[i], k === n - 1)) {
+        collects.push({ at: k, pit: i, count: pits[i] });
+        pits[i] = 0;
+      }
     }
-    return { from: from, seeds: n, path: path, last: i };
+    return { from: from, seeds: n, path: path, last: i, collects: collects };
   }
 
   /**
@@ -224,16 +249,20 @@
   function playRelay(s, pit, res, record) {
     var player = s.turn;
     var r = sowRelay(s.pits, pit, record);
-    // A capped relay is treated like any other stop: the same capture check applies.
-    var cap = findRelayCapture(s.pits, r.stop, player);
-    if (cap) { s.pits[cap.pit] = 0; s.scores[player] += cap.count; }
+    // every collected pit, in the order it happened (the same pit can appear twice)
+    var caps = [];
+    r.segments.forEach(function (g) {
+      g.collects.forEach(function (c) { caps.push({ pit: c.pit, count: c.count }); });
+    });
+    var total = caps.reduce(function (a, c) { return a + c.count; }, 0);
+    s.scores[player] += total;
 
     res.segments = r.segments; res.capped = r.capped;
     res.last = r.stop;
     res.path = record ? [].concat.apply([], r.segments.map(function (g) { return g.path; })) : null;
-    res.capture = cap;
-    res.captures = cap ? [cap] : [];          // same shape as Abapa, so the AI and UI can share code
-    return cap ? cap.count : 0;
+    res.captures = caps;                       // same shape as Abapa, so the AI and UI can share code
+    res.capture = caps.length ? { pit: caps[caps.length - 1].pit, count: total } : null;
+    return total;
   }
 
   /* ==========================================================================
@@ -299,10 +328,10 @@
   /**
    * Play a move. Returns null if the move is not allowed, otherwise a result:
    *   { player, from, seeds, rules,
-   *     segments: [{ from, seeds, path, last }],  <- every sowing round, in order
+   *     segments: [{ from, seeds, path, last, collects }],  <- every sowing round, in order
    *     path, last,                                <- all landing pits, and the final pit
-   *     capture: {pit,count} | null,               <- total capture (relay: the opposite pit)
-   *     captures: [{pit,count}],                   <- each captured pit (Abapa chains)
+   *     capture: {pit,count} | null,               <- total captured (pit = the last one captured)
+   *     captures: [{pit,count}],                   <- each captured pit, in order (Abapa chains; relay: every pit that reached four)
    *     grandSlam, capped, sweep,
    *     state }      <- `state` is the NEW state (the old one is untouched)
    * `opts.fast` skips repetition tracking and path recording (used by the AI when searching).
@@ -332,11 +361,12 @@
   return {
     PITS: PITS, WIN_SCORE: WIN_SCORE, QUIET_LIMIT: QUIET_LIMIT,
     RULES: RULES, DEFAULT_RULES: DEFAULT_RULES, RELAY_MAX_SEGMENTS: RELAY_MAX_SEGMENTS,
+    RELAY_COLLECT_AT: RELAY_COLLECT_AT, setRelayCollectOn: setRelayCollectOn,
     ownerOf: ownerOf, oppositeOf: oppositeOf, seedsOn: seedsOn,
     newGame: newGame, createState: createState, cloneState: cloneState,
     legalMoves: legalMoves, applyMove: applyMove,
     // exposed so tests and curious students can call the rule pieces directly
-    relayShouldContinue: relayShouldContinue, findRelayCapture: findRelayCapture,
+    relayShouldContinue: relayShouldContinue, relayCollects: relayCollects,
     sowRelay: sowRelay, checkGameEnd: checkGameEnd
   };
 });

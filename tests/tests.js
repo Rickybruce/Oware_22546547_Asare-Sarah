@@ -109,51 +109,80 @@
   /* ======================= RELAY RULES ======================= */
   function seedsTotal(s) { return s.pits.reduce(function (a, b) { return a + b; }, 0) + s.scores[0] + s.scores[1]; }
   function segs(r) { return r.segments.map(function (g) { return [g.from, g.seeds, g.path, g.last]; }); }
+  function mirror(pits) { return pits.slice(6).concat(pits.slice(0, 6)); }   // swap the two rows (South <-> North)
 
   test('relay is the default rule set for new games', function () {
     eq(E.newGame().rules, 'relay'); eq(E.createState([4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]).rules, 'relay');
   });
 
-  test('relay: one re-lift, then the last seed falls in an empty pit', function () {
-    // pit 2 (3 seeds) ends in pit 5, which had 2 -> lift 3 and sow 6,7,8; pit 8 was empty -> stop
-    var s = E.createState([3, 0, 3, 0, 3, 2, 2, 2, 0, 2, 2, 2], [0, 0], 0, R);
-    var r = E.applyMove(s, 2);
-    eq(segs(r), [[2, 3, [3, 4, 5], 5], [5, 3, [6, 7, 8], 8]]);
-    eq(r.last, 8); eq(r.state.pits, [3, 0, 0, 1, 4, 0, 3, 3, 1, 2, 2, 2]); eq(r.state.turn, 1);
-  });
-
-  test('relay: ending on the opponent\'s side captures nothing', function () {
-    var s = E.createState([3, 3, 0, 3, 3, 0, 0, 0, 3, 3, 3, 3], [0, 0], 0, R);
-    var r = E.applyMove(s, 3);
-    eq(r.segments.length, 1); eq(r.last, 6); eq(r.capture, null); eq(r.captures, []); eq(r.state.scores, [0, 0]);
-  });
-
-  test('relay: ending on your own side captures the whole opposite pit', function () {
-    // pit 0 -> 1,2 ; pit 2 had 1 -> lift 2 -> 3,4 ; pit 4 was empty -> stop. Opposite pit 7 holds 5.
-    var s = E.createState([2, 0, 1, 0, 0, 3, 2, 5, 2, 2, 2, 2], [0, 0], 0, R);
+  test('relay: one re-lift, then the last seed falls in an empty pit (no pit reaches four)', function () {
+    // pit 0 (3 seeds) ends in pit 3, which had 2 -> lift 3 and sow 4,5,6; pit 6 was empty -> stop
+    var s = E.createState([3, 2, 4, 2, 5, 2, 0, 1, 0, 4, 1, 2], [0, 0], 0, R);
     var r = E.applyMove(s, 0);
-    eq(r.capture, { pit: 7, count: 5 }); eq(r.captures, [{ pit: 7, count: 5 }]);
-    eq(r.state.scores, [5, 0]); eq(r.state.pits[7], 0, 'opposite emptied'); eq(r.state.pits[4], 1, 'ending seed stays');
+    eq(segs(r), [[0, 3, [1, 2, 3], 3], [3, 3, [4, 5, 6], 6]]);
+    eq(r.captures, []); eq(r.capture, null); eq(r.state.scores, [0, 0]);
+    eq(r.state.pits, [0, 3, 5, 0, 6, 3, 1, 1, 0, 4, 1, 2]); eq(r.state.turn, 1);
   });
 
-  test('relay: North captures the opposite pit too', function () {
-    var s = E.createState([2, 5, 2, 2, 2, 2, 2, 0, 1, 0, 0, 3], [0, 0], 1, R);
-    var r = E.applyMove(s, 6);
-    eq(r.last, 10); eq(r.capture, { pit: 1, count: 5 }); eq(r.state.scores, [0, 5]);
+  test('relay: the last seed makes four on your own side: you collect it and the move ends', function () {
+    var s = E.createState([3, 2, 4, 3, 5, 3, 1, 1, 2, 0, 2, 0], [0, 0], 0, R);
+    var r = E.applyMove(s, 0);
+    eq(r.segments.length, 1, 'the relay stops: the pit is empty again');
+    eq(r.captures, [{ pit: 3, count: 4 }]); eq(r.state.scores, [4, 0]);
+    eq(r.state.pits, [0, 3, 5, 0, 5, 3, 1, 1, 2, 0, 2, 0]);
   });
 
-  test('relay: empty opposite pit means no capture', function () {
-    // pit 1 -> 2,3 ; pit 3 had 1 -> lift 2 -> 4,5 ; stop in pit 5. Opposite pit 6 is empty.
-    var s = E.createState([0, 2, 0, 1, 0, 0, 0, 3, 3, 3, 3, 3], [0, 0], 0, R);
-    var r = E.applyMove(s, 1);
-    eq(r.segments.length, 2); eq(r.last, 5); eq(r.capture, null); eq(r.state.scores, [0, 0]);
+  test('relay: four on the OPPONENT\'s side is collected by the player who is moving', function () {
+    var s = E.createState([5, 1, 1, 3, 0, 0, 3, 5, 2, 2, 2, 0], [0, 0], 0, R);
+    var r = E.applyMove(s, 3);
+    eq(r.captures, [{ pit: 6, count: 4 }]); eq(r.state.scores, [4, 0]); eq(r.state.pits[6], 0);
+  });
+
+  test('relay: North collects pits that reach four too, on either side', function () {
+    var own = E.applyMove(E.createState(mirror([3, 2, 4, 3, 5, 3, 1, 1, 2, 0, 2, 0]), [0, 0], 1, R), 6);
+    eq(own.captures, [{ pit: 9, count: 4 }]); eq(own.state.scores, [0, 4]);
+    var other = E.applyMove(E.createState(mirror([5, 1, 1, 3, 0, 0, 3, 5, 2, 2, 2, 0]), [0, 0], 1, R), 9);
+    eq(other.captures, [{ pit: 0, count: 4 }]); eq(other.state.scores, [0, 4]);
+  });
+
+  test('relay: a pit that reaches four in the MIDDLE of a round is collected, then sowing goes on', function () {
+    var s = E.createState([0, 3, 3, 4, 3, 1, 1, 0, 3, 1, 4, 3], [0, 0], 0, R);
+    var r = E.applyMove(s, 2);
+    eq(r.segments[0].collects, [{ at: 1, pit: 4, count: 4 }]);
+    eq(segs(r), [[2, 3, [3, 4, 5], 5], [5, 2, [6, 7], 7]]);
+    eq(r.state.scores, [4, 0]); eq(r.state.pits, [0, 3, 0, 5, 0, 0, 2, 1, 3, 1, 4, 3]);
+  });
+
+  test('relay: a pit that already holds four is NOT collected when a fifth seed lands in it', function () {
+    var s = E.createState([3, 4, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0], [0, 0], 0, R);
+    var r = E.applyMove(s, 0);
+    eq(r.captures, []); eq(r.state.scores, [0, 0]); eq(r.state.pits[1], 5);
+  });
+
+  test('relay: a collected pit can fill up and be collected again on a long lap', function () {
+    // 16 seeds lap the board once and reach pit 3 a second time
+    var s = E.createState([16, 0, 0, 3, 0, 0, 1, 0, 0, 0, 0, 0], [0, 0], 0, R);
+    var r = E.applyMove(s, 0);
+    eq(seedsTotal(r.state), 20);
+    r.segments.forEach(function (g) { g.collects.forEach(function (c) { eq(c.count, 4); eq(g.path[c.at], c.pit); }); });
+    eq(r.state.scores[0], 4 * r.captures.length); eq(r.state.scores[1], 0);
+  });
+
+  test('relay: "last-seed" mode only collects on the final seed of a round (set in engine.js)', function () {
+    E.setRelayCollectOn('last-seed');
+    try {
+      var mid = E.applyMove(E.createState([0, 3, 3, 4, 3, 1, 1, 0, 3, 1, 4, 3], [0, 0], 0, R), 2);
+      eq(mid.captures, []); eq(mid.state.pits[4], 4, 'the pit that reached four mid-round stays');
+      var end = E.applyMove(E.createState([3, 2, 4, 3, 5, 3, 1, 1, 2, 0, 2, 0], [0, 0], 0, R), 0);
+      eq(end.captures, [{ pit: 3, count: 4 }]);
+    } finally { E.setRelayCollectOn('every-drop'); }
   });
 
   test('relay: a long lap drops a seed back into the lifted pit (no skipping)', function () {
     var s = E.createState([12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], [0, 0], 0, R);
     var r = E.applyMove(s, 0);
     eq(r.segments[0].path, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0]);
-    eq(r.last, 0); eq(r.capture, { pit: 11, count: 2 }); eq(r.state.pits[0], 1);
+    eq(r.last, 0); eq(r.captures, []); eq(r.state.pits, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2]);
   });
 
   test('relay: no feeding rule', function () {
@@ -162,42 +191,50 @@
 
   test('relay: an endless relay stops after 300 segments', function () {
     // a real position (found by random play) whose relay never reaches an empty pit
-    var s = E.createState([0, 1, 0, 1, 0, 1, 0, 2, 1, 2, 0, 1], [20, 19], 1, R);
-    var r = E.applyMove(s, 9);
+    var s = E.createState([2, 1, 3, 1, 0, 2, 1, 0, 1, 0, 1, 0], [20, 16], 0, R);
+    var r = E.applyMove(s, 2);
     eq(r.segments.length, E.RELAY_MAX_SEGMENTS); eq(r.capped, true);
-    eq(seedsTotal(r.state), 48); eq(r.state.turn, 0);
+    eq(seedsTotal(r.state), 48); eq(r.state.turn, 1);
   });
 
   test('relay: a player with no seeds to move ends the game; the other keeps their side', function () {
-    // North plays 1 seed from pit 6 to the empty pit 7 (opposite pit 4 is empty). South has nothing.
+    // North plays 1 seed from pit 6 to the empty pit 7. South has nothing left.
     var s = E.createState([0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], [23, 23], 1, R);
     var r = E.applyMove(s, 6);
     eq(r.state.over, true); eq(r.state.endReason, 'blocked');
     eq(r.sweep.gain, [0, 2]); eq(r.state.scores, [23, 25]); eq(r.state.winner, 1);
   });
 
-  test('relay: reaching 25 wins immediately', function () {
-    var s = E.createState([2, 0, 1, 0, 0, 3, 2, 5, 2, 2, 2, 2], [20, 0], 0, R);
+  test('relay: reaching 25 collected seeds wins immediately', function () {
+    var s = E.createState([3, 2, 4, 3, 5, 3, 1, 1, 2, 0, 2, 0], [22, 0], 0, R);
     var r = E.applyMove(s, 0);
-    eq(r.state.over, true); eq(r.state.endReason, 'score'); eq(r.state.winner, 0);
+    eq(r.state.over, true); eq(r.state.endReason, 'score'); eq(r.state.winner, 0); eq(r.state.scores, [26, 0]);
   });
 
-  test('1000 random relay games: segments add up, seeds are conserved, every game ends', function () {
+  test('1000 random relay games: segments and collections add up, seeds are conserved, every game ends', function () {
     for (var g = 0; g < 1000; g++) {
       var s = E.newGame(R), moves = 0;
       while (!s.over) {
         var legal = E.legalMoves(s);
         if (!legal.length) throw new Error('game not over but no legal moves');
-        var m = legal[Math.floor(Math.random() * legal.length)], before = s.pits.slice();
+        var m = legal[Math.floor(Math.random() * legal.length)], before = s.pits.slice(), mover = s.turn, scoreBefore = s.scores[mover];
         var r = E.applyMove(s, m);
         // the animation contract: each segment starts where the last one ended, and drops `seeds` seeds
         if (r.segments[0].from !== m || r.segments[0].seeds !== before[m]) throw new Error('bad first segment');
+        var collected = 0;
         for (var k = 0; k < r.segments.length; k++) {
           var sg = r.segments[k];
           if (sg.path.length !== sg.seeds || sg.path[sg.path.length - 1] !== sg.last) throw new Error('bad segment ' + k);
           if (k > 0 && sg.from !== r.segments[k - 1].last) throw new Error('relay did not continue from the last pit');
+          if (k > 0 && r.segments[k - 1].collects.some(function (c) { return c.pit === r.segments[k - 1].last; })) throw new Error('relay continued from a collected pit');
+          sg.collects.forEach(function (c) {
+            if (c.count !== 4 || sg.path[c.at] !== c.pit) throw new Error('bad collection ' + JSON.stringify(c));
+            collected += c.count;
+          });
         }
         if (r.last !== r.segments[r.segments.length - 1].last) throw new Error('bad last');
+        var gained = r.sweep ? r.state.scores[mover] - scoreBefore - r.sweep.gain[mover] : r.state.scores[mover] - scoreBefore;
+        if (gained !== collected) throw new Error('score gain ' + gained + ' != collected ' + collected);
         s = r.state; moves++;
         if (seedsTotal(s) !== 48) throw new Error('seeds not conserved: ' + seedsTotal(s));
         if (moves > 2000) throw new Error('game did not end');

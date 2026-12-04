@@ -21,7 +21,7 @@
     loadSettings: function (defaults) { return Object.assign({}, defaults, read(KEY_SETTINGS, {})); },
     saveSettings: function (s) { write(KEY_SETTINGS, s); },
 
-    /** { chars: { kwame: {w,l,d} }, history: [ {date, p0, p1, s0, s1, winner} ] } */
+    /** { chars: { kwabena: {w,l,d} }, history: [ {date, p0, p1, s0, s1, winner} ] } */
     loadStats: function () {
       var s = read(KEY_STATS, null);
       return (s && s.chars && s.history) ? s : { chars: {}, history: [] };

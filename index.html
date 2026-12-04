@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="classic">
+<html lang="en" data-theme="kente">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -25,9 +25,10 @@
     <nav class="top-actions" aria-label="Game menu">
       <button class="btn small" id="btnHow">How to play</button>
       <button class="btn small" id="btnTutorial">Tutorial</button>
+      <button class="btn small" id="btnFriends">Friends</button>
       <button class="btn small" id="btnStats">Scoreboard</button>
       <button class="btn small toggle" id="btnSound" aria-pressed="true">Sound: On</button>
-      <button class="btn small" id="btnTheme">Theme: Classic</button>
+      <button class="btn small" id="btnTheme">Theme: Kente</button>
     </nav>
   </header>
 
@@ -60,6 +61,7 @@
       </div>
       <div class="start-row">
         <button class="btn primary big" id="btnStart">Start match</button>
+        <button class="btn big" id="btnOnline">Play with friends</button>
         <button class="btn big" id="btnStartTutorial">Learn to play</button>
       </div>
     </section>
@@ -127,6 +129,8 @@
   <script src="js/storage.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/characters.js"></script>
+  <script src="js/vendor/peerjs.min.js"></script>
+  <script src="js/online.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
