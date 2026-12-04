@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en" data-theme="classic">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Oware - the seed game of Ghana</title>
+  <meta name="description" content="Play Oware, the traditional Ghanaian seed-sowing board game (traditional relay or Abapa rules), with a friend on one device or against the computer.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%236c3f1b'/%3E%3Ccircle cx='32' cy='32' r='22' fill='%2334190a'/%3E%3Ccircle cx='26' cy='28' r='7' fill='%238b7c67'/%3E%3Ccircle cx='38' cy='34' r='7' fill='%237a786f'/%3E%3Ccircle cx='28' cy='40' r='6' fill='%23948f6d'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Nunito:wght@500;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="kente-bar" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+        <circle cx="32" cy="32" r="30" fill="#6c3f1b"/><circle cx="32" cy="32" r="22" fill="#34190a"/>
+        <circle cx="26" cy="28" r="7" fill="#8b7c67"/><circle cx="38" cy="34" r="7" fill="#7a786f"/><circle cx="28" cy="40" r="6" fill="#948f6d"/>
+      </svg>
+      <div><h1>Oware</h1><p>THE SEED GAME OF GHANA</p></div>
+    </div>
+    <nav class="top-actions" aria-label="Game menu">
+      <button class="btn small" id="btnHow">How to play</button>
+      <button class="btn small" id="btnTutorial">Tutorial</button>
+      <button class="btn small" id="btnStats">Scoreboard</button>
+      <button class="btn small toggle" id="btnSound" aria-pressed="true">Sound: On</button>
+      <button class="btn small" id="btnTheme">Theme: Classic</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- ======================= SETUP SCREEN ======================= -->
+    <section id="setup" class="screen setup" aria-labelledby="setupTitle">
+      <h2 id="setupTitle">Choose your players</h2>
+      <p class="lead">Two players share one device, or challenge the computer.</p>
+      <div class="options-row">
+        <div class="option">
+          <span class="opt-label" id="modeLabel">Players</span>
+          <div class="segmented" id="modeSeg" role="group" aria-labelledby="modeLabel">
+            <button data-mode="pvp" aria-pressed="true">Two players</button>
+            <button data-mode="cpu-easy" aria-pressed="false">vs Computer (Easy)</button>
+            <button data-mode="cpu-normal" aria-pressed="false">vs Computer (Normal)</button>
+          </div>
+        </div>
+        <div class="option">
+          <span class="opt-label" id="rulesLabel">Rules</span>
+          <div class="segmented" id="rulesSeg" role="group" aria-labelledby="rulesLabel">
+            <button data-rules="relay" aria-pressed="true">Traditional relay</button>
+            <button data-rules="abapa" aria-pressed="false">Abapa</button>
+          </div>
+        </div>
+      </div>
+      <p class="rules-note" id="rulesNote"></p>
+      <div class="pickers">
+        <div class="picker" id="pick0"></div>
+        <div class="picker" id="pick1"></div>
+      </div>
+      <div class="start-row">
+        <button class="btn primary big" id="btnStart">Start match</button>
+        <button class="btn big" id="btnStartTutorial">Learn to play</button>
+      </div>
+    </section>
+
+    <!-- ======================= GAME SCREEN ======================= -->
+    <section id="game" class="screen hidden" aria-label="Oware board">
+      <div id="gameTop">
+        <div class="hud">
+          <div class="pcard" id="hud0">
+            <div class="mini" data-mini></div>
+            <div class="pinfo"><b data-name></b><span data-role></span></div>
+            <div class="pnum side"><span class="n" data-side>24</span><small>on side</small></div>
+            <div class="pnum"><span class="n" data-score>0</span><small>captured</small></div>
+          </div>
+          <div class="turnbox" aria-live="polite">
+            <div id="turnText"></div>
+            <div id="msg"></div>
+          </div>
+          <div class="pcard right" id="hud1">
+            <div class="mini" data-mini></div>
+            <div class="pinfo"><b data-name></b><span data-role></span></div>
+            <div class="pnum side"><span class="n" data-side>24</span><small>on side</small></div>
+            <div class="pnum"><span class="n" data-score>0</span><small>captured</small></div>
+          </div>
+        </div>
+
+        <div class="toolbar" id="toolbar">
+          <span class="rules-tag" id="rulesTag"></span>
+          <button class="btn" id="btnHint">Hint</button>
+          <button class="btn" id="btnUndo">Undo</button>
+          <button class="btn toggle" id="btnNumbers" aria-pressed="true">Numbers: On</button>
+          <button class="btn" id="btnSpeed">Speed: Normal</button>
+          <button class="btn toggle" id="btnSkip" aria-pressed="false">Animations: On</button>
+          <button class="btn" id="btnMenu">Menu</button>
+        </div>
+
+        <div class="tutorial hidden" id="tutPanel">
+          <div>
+            <div class="step" id="tutStep"></div>
+            <h3 id="tutTitle"></h3>
+            <p id="tutText"></p>
+            <p class="after hidden" id="tutAfter"></p>
+          </div>
+          <div class="tbtns">
+            <button class="btn primary" id="tutNext">Next</button>
+            <button class="btn" id="tutExit">Exit</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="stage-wrap" id="stageWrap"><div id="stage"></div></div>
+    </section>
+  </main>
+
+  <footer class="credit">DILG 101: Foundation and History of Digital Learning Games &middot; Built by <strong>Sarah Asare</strong> &middot; 22546547</footer>
+
+  <div id="modalRoot"></div>
+  <div class="rotate-hint" id="rotateHint">
+    <div>Turn your phone sideways for the best view of the board.</div>
+    <button class="btn" id="rotateOk">Play anyway</button>
+  </div>
+
+  <script src="js/engine.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/characters.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

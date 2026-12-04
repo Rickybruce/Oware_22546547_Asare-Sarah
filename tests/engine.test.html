@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Oware rules tests</title>
+  <style>
+    body { font: 15px/1.5 system-ui, sans-serif; background: #1f140c; color: #f6e6c8; padding: 24px; }
+    pre { background: #120b06; padding: 16px; border-radius: 10px; white-space: pre-wrap; }
+    .good { border: 2px solid #4caf50; } .bad { border: 2px solid #e5533d; }
+  </style>
+</head>
+<body>
+  <h1>Oware rules: automatic tests</h1>
+  <p>If every line starts with PASS, the rules in <code>js/engine.js</code> are working.</p>
+  <pre id="out">Running…</pre>
+  <script src="../js/engine.js"></script>
+  <script src="../js/ai.js"></script>
+  <script src="tests.js"></script>
+</body>
+</html>
